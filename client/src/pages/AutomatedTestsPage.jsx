@@ -76,9 +76,12 @@ export default function AutomatedTestsPage() {
   const failedRuns = results.filter(({ status }) => status === "failed" || status === "error").length;
   const columns = useMemo(() => resultColumns(requestNames, viewSavedResult, viewingId), [requestNames, viewingId]);
 
-  async function viewSavedResult(id) {
+    async function viewSavedResult(id) {
     setViewingId(id); setRunError("");
-    try { setCurrentResult(await getTestResult(id)); }
+    try {
+      setCurrentResult(await getTestResult(id));
+      setTimeout(() => document.querySelector(".test-result-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+    }
     catch (error) { setRunError(errorText(error)); }
     finally { setViewingId(""); }
   }
