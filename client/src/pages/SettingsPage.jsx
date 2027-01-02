@@ -1,11 +1,58 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { Check, ChevronDown, Moon, Sun, UserRound } from "lucide-react";
+import { Check, Moon, Sun, UserRound } from "lucide-react";
 import { Button, Input, PageHeader } from "../components/ui";
+import { useAuth } from "../context/AuthContext";
+import { defaultRequestTimeout } from "../utils/userPreferences";
+
+const failureMessage = (error) => error.response?.data?.message || error.userMessage || "Settings could not be saved. Please try again.";
 
 export default function SettingsPage() {
   const { theme, setTheme } = useOutletContext();
-  const [timeout, setTimeoutValue] = useState("30 seconds");
+  const { user, saveUser } = useAuth();
+  const [name, setName] = useState(user?.name || "");
+  const [email, setEmail] = useState(user?.email || "");
+  const [timeout, setTimeoutValue] = useState(String(defaultRequestTimeout(user)));
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  return <div className="page-stack"><PageHeader eyebrow="WORKSPACE PREFERENCES" title="Settings" description="Manage your profile and the defaults for your API workspace." actions={<Button onClick={() => { setSaved(true); window.setTimeout(() => setSaved(false), 2200); }}>{saved ? <Check size={16} /> : null}{saved ? "Preferences saved for this session" : "Save preferences"}</Button>} /><section className="panel settings-panel"><div className="settings-section-head"><div className="settings-section-icon"><UserRound size={17} /></div><div><h2>Profile</h2><p>Your account information</p></div></div><div className="profile-settings-row"><span className="profile-avatar large">JD</span><div className="settings-form-grid"><label className="form-label">Full name<Input defaultValue="Jordan Davis" /></label><label className="form-label">Email address<Input defaultValue="jordan@northstar.dev" type="email" /></label></div></div><div className="settings-divider" /><div className="settings-section-head"><div className="settings-section-icon"><Sun size={17} /></div><div><h2>Preferences</h2><p>Personalize how APISentinel looks and behaves.</p></div></div><div className="preference-row"><div><strong>Appearance</strong><p>Choose your preferred workspace theme.</p></div><div className="theme-options">{["Light", "Dark", "System"].map((item) => <button key={item} onClick={() => setTheme(item)} className={theme === item ? "selected" : ""}>{item === "Dark" ? <Moon size={14} /> : <Sun size={14} />}{item}</button>)}</div></div><div className="preference-row"><div><strong>Default request timeout</strong><p>Maximum time to wait before a request times out.</p></div><label className="filter-select"><select value={timeout} onChange={(event) => setTimeoutValue(event.target.value)} aria-label="Default request timeout"><option>10 seconds</option><option>30 seconds</option><option>60 seconds</option><option>120 seconds</option></select><ChevronDown size={14} /></label></div><div className="settings-divider" /><div className="settings-section-head"><div className="settings-section-icon"><Moon size={17} /></div><div><h2>Workspace</h2><p>General workspace information</p></div></div><div className="preference-row"><div><strong>Workspace name</strong><p>Currently viewing the Northstar workspace.</p></div><span className="read-only-value">Northstar workspace</span></div><div className="local-settings-note">Theme, timeout, and profile fields are local UI controls for this preview. Account and workspace settings are not connected to a backend.</div></section></div>;
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setName(user?.name || "");
+    setEmail(user?.email || "");
+    setTimeoutValue(String(defaultRequestTimeout(user)));
+  }, [user?.name, user?.email, user?.defaultTimeout]);
+
+  async function saveSettings(event) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setSaved(false);
+    setError("");
+    try {
+      const updated = await saveUser({ name: name.trim(), email: email.trim(), theme, defaultTimeout: Number(timeout) });
+      setName(updated.name);
+      setEmail(updated.email);
+      setTheme(updated.theme);
+      setSaved(true);
+    } catch (failure) {
+      setError(failureMessage(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join("") || "U";
+
+  return <div className="page-stack"><PageHeader eyebrow="ACCOUNT PREFERENCES" title="Settings" description="Update your account details and request defaults." actions={<Button type="submit" form="settings-form" disabled={saving}>{saved ? <Check size={16} /> : null}{saving ? "Saving…" : saved ? "Changes saved" : "Save changes"}</Button>} />
+    <form id="settings-form" className="panel settings-panel" onSubmit={saveSettings}>
+      <div className="settings-section-head"><div className="settings-section-icon"><UserRound size={17} /></div><div><h2>Profile</h2><p>Your account information</p></div></div>
+      <div className="profile-settings-row"><span className="profile-avatar large">{initials}</span><div className="settings-form-grid"><label className="form-label">Full name<Input autoComplete="name" maxLength={100} required value={name} onChange={(event) => setName(event.target.value)} /></label><label className="form-label">Email address<Input autoComplete="email" maxLength={254} required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label></div></div>
+      <div className="settings-divider" />
+      <div className="settings-section-head"><div className="settings-section-icon"><Sun size={17} /></div><div><h2>Preferences</h2><p>Personalize how APISentinel looks and behaves.</p></div></div>
+      <div className="preference-row"><div><strong>Appearance</strong><p>Choose your preferred theme.</p></div><div className="theme-options">{["Light", "Dark", "System"].map((item) => <button type="button" key={item} onClick={() => { setTheme(item); setSaved(false); }} className={theme === item ? "selected" : ""}>{item === "Dark" ? <Moon size={14} /> : <Sun size={14} />}{item}</button>)}</div></div>
+      <div className="preference-row"><div><strong>Default request timeout</strong><p>Used for new API Tester requests. Maximum 30 seconds.</p></div><label className="filter-select"><select value={timeout} onChange={(event) => { setTimeoutValue(event.target.value); setSaved(false); }} aria-label="Default request timeout">{[1000, 5000, 10000, 15000, 30000].map((milliseconds) => <option key={milliseconds} value={milliseconds}>{milliseconds / 1000} {milliseconds === 1000 ? "second" : "seconds"}</option>)}</select></label></div>
+      {error && <div className="request-error" role="alert">{error}</div>}{saved && <div className="inline-notice" role="status">Your profile and preferences are saved.</div>}
+    </form>
+  </div>;
 }

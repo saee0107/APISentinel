@@ -43,6 +43,15 @@ async function postJson(baseUrl, path, body, extraHeaders = {}) {
   return { response, body: await response.json() };
 }
 
+async function putJson(baseUrl, path, body, token) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  });
+  return { response, body: await response.json() };
+}
+
 test("registration, login, bearer profile, and safe user responses work with MongoDB", {
   skip: runDatabaseTests ? false : "Set RUN_DB_TESTS=1 and MONGODB_URI to run authentication integration tests",
 }, async () => {
@@ -84,6 +93,8 @@ test("registration, login, bearer profile, and safe user responses work with Mon
       assert.equal(registration.body.user.name, "Auth Test User");
       assert.equal(registration.body.user.email, email);
       assert.equal(registration.body.user.role, "user");
+      assert.equal(registration.body.user.theme, "Dark");
+      assert.equal(registration.body.user.defaultTimeout, 30000);
       assert.equal(Object.hasOwn(registration.body.user, "password"), false);
       assert.equal(typeof registration.body.token, "string");
 
@@ -121,6 +132,42 @@ test("registration, login, bearer profile, and safe user responses work with Mon
       assert.equal(current.status, 200);
       assert.equal(currentBody.user.id, registration.body.user.id);
       assert.equal(Object.hasOwn(currentBody.user, "password"), false);
+
+      const unauthenticatedUpdate = await fetch(`${baseUrl}/api/auth/me`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "No token" }),
+      });
+      assert.equal(unauthenticatedUpdate.status, 401);
+      assert.equal((await putJson(baseUrl, "/api/auth/me", { name: "   " }, registration.body.token)).response.status, 400);
+      assert.equal((await putJson(baseUrl, "/api/auth/me", { email: "bad-email" }, registration.body.token)).response.status, 400);
+      assert.equal((await putJson(baseUrl, "/api/auth/me", { theme: "Neon" }, registration.body.token)).response.status, 400);
+      assert.equal((await putJson(baseUrl, "/api/auth/me", { defaultTimeout: 30001 }, registration.body.token)).response.status, 400);
+      assert.equal((await putJson(baseUrl, "/api/auth/me", { defaultTimeout: 1500.5 }, registration.body.token)).response.status, 400);
+      assert.equal((await putJson(baseUrl, "/api/auth/me", { name: "No role", role: "admin" }, registration.body.token)).response.status, 400);
+      assert.equal((await putJson(baseUrl, "/api/auth/me", { name: "No password", password: "changed-password" }, registration.body.token)).response.status, 400);
+      assert.equal((await putJson(baseUrl, "/api/auth/me", {}, registration.body.token)).response.status, 400);
+
+      const originalPasswordHash = (await User.findById(registration.body.user.id).select("+password")).password;
+      const emailOwner = await User.create({ name: "Email Owner", email: `email-owner-${randomUUID()}@example.test`, password });
+      const duplicateEmail = await putJson(baseUrl, "/api/auth/me", { email: emailOwner.email }, registration.body.token);
+      assert.equal(duplicateEmail.response.status, 409);
+      assert.equal((await User.findOne({ email }))._id.toString(), registration.body.user.id);
+
+      const updatedProfile = await putJson(baseUrl, "/api/auth/me", {
+        name: " Updated Account ", email: `UPDATED-${randomUUID()}@example.test`, theme: "System", defaultTimeout: 10000,
+      }, registration.body.token);
+      assert.equal(updatedProfile.response.status, 200);
+      assert.equal(updatedProfile.body.user.name, "Updated Account");
+      assert.equal(updatedProfile.body.user.email, updatedProfile.body.user.email.toLowerCase());
+      assert.equal(updatedProfile.body.user.theme, "System");
+      assert.equal(updatedProfile.body.user.defaultTimeout, 10000);
+      assert.equal(updatedProfile.body.user.role, "user");
+      assert.equal(Object.hasOwn(updatedProfile.body.user, "password"), false);
+      const persistedProfile = await User.findById(registration.body.user.id).select("+password");
+      assert.equal(persistedProfile.password, originalPasswordHash);
+      assert.equal(persistedProfile.theme, "System");
+      assert.equal(persistedProfile.defaultTimeout, 10000);
+      const unchangedEmailOwner = await User.findById(emailOwner._id);
+      assert.equal(unchangedEmailOwner.name, "Email Owner");
 
       const blockedExecution = await fetch(`${baseUrl}/api/requests/execute`, {
         method: "POST",

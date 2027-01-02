@@ -36,10 +36,20 @@ const userSchema = new mongoose.Schema({
     enum: ["user", "admin"],
     default: "user",
   },
+  theme: {
+    type: String,
+    enum: ["Light", "Dark", "System"],
+    default: "Dark",
+  },
+  defaultTimeout: {
+    type: Number,
+    min: 1000,
+    max: 30000,
+    default: 30000,
+  },
 }, { timestamps: true });
 
-// This model never persists a raw password. Authentication endpoints are not part
-// of this phase; a future auth service can still rely on the model-level safeguard.
+// Hash before saving so account writes never persist a raw password.
 userSchema.pre("save", async function hashPasswordBeforeSave() {
   if (this.isModified("password")) {
     this.password = await bcrypt.hash(this.password, 12);

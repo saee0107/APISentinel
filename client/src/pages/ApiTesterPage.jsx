@@ -6,6 +6,8 @@ import { executeApiRequest } from "../services/requests";
 import { executeSavedRequest, getSavedRequest, createSavedRequest } from "../services/savedRequests";
 import { listCollections } from "../services/collections";
 import { buildApiRequest } from "../utils/buildApiRequest";
+import { defaultRequestTimeout } from "../utils/userPreferences";
+import { useAuth } from "../context/AuthContext";
 
 const tabs = [{ id: "Params", icon: SlidersHorizontal }, { id: "Headers", icon: Code2 }, { id: "Body", icon: FileJson2 }, { id: "Authorization", icon: KeyRound }];
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -58,6 +60,8 @@ function containsRedaction(value) {
 }
 
 export default function ApiTesterPage() {
+  const { user } = useAuth();
+  const defaultTimeout = defaultRequestTimeout(user);
   const location = useLocation();
   const navigate = useNavigate();
   const [tab, setTab] = useState("Params");
@@ -108,7 +112,7 @@ export default function ApiTesterPage() {
     if (loading) return;
     setRequestError(""); setResult(null); setExecutionHistoryId("");
     try {
-      const requestConfiguration = buildApiRequest({ method, url, headerRows: headers, paramRows: params, body, auth, timeout: 30_000 });
+      const requestConfiguration = buildApiRequest({ method, url, headerRows: headers, paramRows: params, body, auth, timeout: defaultTimeout });
       setLoading(true);
       const response = loadedSavedRequestId ? await executeSavedRequest(loadedSavedRequestId) : await executeApiRequest(requestConfiguration);
       setResult(response); setExecutionHistoryId(response.historyId || ""); setResponseTab("Body");
@@ -132,7 +136,7 @@ export default function ApiTesterPage() {
     if (!saveName.trim() || !saveCollectionId || saving) return;
     setSaving(true); setSaveError("");
     try {
-      const configuration = buildApiRequest({ method, url, headerRows: headers, paramRows: params, body, auth, timeout: 30_000 });
+      const configuration = buildApiRequest({ method, url, headerRows: headers, paramRows: params, body, auth, timeout: defaultTimeout });
       if (containsRedaction(configuration)) throw new Error("Replace or remove masked credential values before saving a copy. The stored request keeps its original credentials.");
       await createSavedRequest({ ...configuration, name: saveName.trim(), collection: saveCollectionId });
       setSaveOpen(false); setSaveNotice("Request saved to your collection.");
@@ -161,7 +165,7 @@ export default function ApiTesterPage() {
           {tab === "Authorization" && <div className="auth-config"><div className="config-intro"><div><strong>Authorization</strong><p>Credentials are held in this page's memory and sent to the destination as request headers.</p></div><span className="auth-icon"><KeyRound size={16} /></span></div><label className="auth-type-label">TYPE<select className="select-field" disabled={loading} value={auth.type} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, type: event.target.value })); }}><option value="none">No authorization</option><option value="bearer">Bearer token</option><option value="basic">Basic auth</option><option value="apiKey">API key (header)</option></select></label>{auth.type === "bearer" && <label className="auth-secret-label">Bearer token<Input type="password" autoComplete="off" value={auth.token} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, token: event.target.value })); }} placeholder="Enter token" /></label>}{auth.type === "basic" && <div className="auth-credentials-grid"><label className="auth-secret-label">Username<Input autoComplete="off" value={auth.username} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, username: event.target.value })); }} /></label><label className="auth-secret-label">Password<Input type="password" autoComplete="new-password" value={auth.password} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, password: event.target.value })); }} /></label></div>}{auth.type === "apiKey" && <div className="auth-credentials-grid"><label className="auth-secret-label">Header name<Input value={auth.keyName} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, keyName: event.target.value })); }} /></label><label className="auth-secret-label">API key<Input type="password" autoComplete="off" value={auth.keyValue} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, keyValue: event.target.value })); }} /></label></div>}</div>}
         </div>
         {requestError && <div className="request-error" role="alert"><AlertTriangle size={14} />{requestError}</div>}
-        <div className="request-footer"><span><Sparkles size={13} /> Executed by APISentinel backend</span><span>Timeout <strong>30s</strong></span></div>
+        <div className="request-footer"><span><Sparkles size={13} /> Executed by APISentinel backend</span><span>Default timeout <strong>{Math.round(defaultTimeout / 1000)}s</strong></span></div>
       </form>
 
       <section className="panel response-panel"><div className="response-heading"><div><span className="section-kicker">RESPONSE</span><h2>{result ? "Live response" : requestError ? "Request error" : "Response preview"}</h2></div><span className={`response-waiting ${loading ? "is-loading" : result ? successfulStatus ? "is-success" : "is-failure" : requestError ? "is-failure" : ""}`}><i />{loading && <LoaderCircle size={12} className="request-spin" />}{executionState}</span></div>

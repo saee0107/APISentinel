@@ -2,16 +2,19 @@ import { useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
+import { useAuth } from "../context/AuthContext";
 
 const titles = { "/": "Overview", "/tester": "API Tester", "/collections": "Collections", "/tests": "Automated tests", "/history": "History", "/analytics": "Analytics", "/quality": "Quality analysis", "/reports": "Reports", "/settings": "Settings" };
 
 export default function AppLayout() {
+  const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [authNotice, setAuthNotice] = useState("");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [theme, setTheme] = useState("Dark");
+  const [theme, setTheme] = useState(user?.theme || "Dark");
+  useEffect(() => { if (user?.theme) setTheme(user.theme); }, [user?.theme]);
   useEffect(() => {
     const resolvedTheme = theme === "System" ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : theme.toLowerCase();
     document.documentElement.dataset.theme = resolvedTheme;

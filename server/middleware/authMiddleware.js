@@ -37,7 +37,7 @@ export const authMiddleware = asyncHandler(async (request, response, next) => {
   }
 
   const user = await User.findById(payload.sub)
-    .select("name email role createdAt updatedAt")
+    .select("name email role theme defaultTimeout createdAt updatedAt")
     .lean();
 
   if (!user) return rejectAuthentication(response, "Authentication is no longer valid");
@@ -47,6 +47,8 @@ export const authMiddleware = asyncHandler(async (request, response, next) => {
     name: user.name,
     email: user.email,
     role: user.role,
+    theme: user.theme || "Dark",
+    defaultTimeout: user.defaultTimeout ?? 30000,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };

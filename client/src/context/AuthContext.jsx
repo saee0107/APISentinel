@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { getCurrentUser, loginAccount, registerAccount } from "../services/auth";
+import { getCurrentUser, loginAccount, registerAccount, updateCurrentUser } from "../services/auth";
 import { clearAuthToken, readAuthToken, writeAuthToken } from "../utils/authToken";
 
 const AuthContext = createContext(null);
@@ -32,7 +32,12 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (credentials) => establishSession(await loginAccount(credentials)), [establishSession]);
   const register = useCallback(async (details) => establishSession(await registerAccount(details)), [establishSession]);
   const logout = useCallback(() => endSession(), [endSession]);
-  const value = useMemo(() => ({ user, loading, isAuthenticated: Boolean(user), login, register, logout }), [user, loading, login, register, logout]);
+  const saveUser = useCallback(async (updates) => {
+    const currentUser = await updateCurrentUser(updates);
+    setUser(currentUser);
+    return currentUser;
+  }, []);
+  const value = useMemo(() => ({ user, loading, isAuthenticated: Boolean(user), login, register, logout, saveUser }), [user, loading, login, register, logout, saveUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

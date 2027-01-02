@@ -24,6 +24,8 @@ test("user schema requires identity fields, normalizes email, and defaults role"
   assert.equal(user.name, "Jordan Davis");
   assert.equal(user.email, "jordan@example.com");
   assert.equal(user.role, "user");
+  assert.equal(user.theme, "Dark");
+  assert.equal(user.defaultTimeout, 30000);
   await user.validate();
 
   await assert.rejects(new User().validate(), (error) => {
@@ -35,6 +37,16 @@ test("user schema requires identity fields, normalizes email, and defaults role"
 
   const emailIndex = User.schema.indexes().find(([keys, options]) => keys.email === 1 && options.unique);
   assert.ok(emailIndex, "email should have a unique index");
+});
+
+test("user preferences restrict themes and request timeouts to the supported range", async () => {
+  const user = new User({ name: "Preferences", email: "preferences@example.test", password: "safe-password", theme: "System", defaultTimeout: 10000 });
+  await user.validate();
+  assert.equal(user.theme, "System");
+  assert.equal(user.defaultTimeout, 10000);
+
+  const tooLong = new User({ name: "Preferences", email: "timeout@example.test", password: "safe-password", defaultTimeout: 30001 });
+  await assert.rejects(tooLong.validate(), (error) => Boolean(error.errors.defaultTimeout));
 });
 
 test("user password validation enforces the bcrypt-compatible length range", async () => {

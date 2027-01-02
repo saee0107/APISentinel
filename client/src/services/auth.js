@@ -14,3 +14,8 @@ export async function getCurrentUser() {
   const { data } = await api.get("/auth/me");
   return data.user;
 }
+
+export async function updateCurrentUser(updates) {
+  const { data } = await api.put("/auth/me", updates);
+  return data.user;
+}
