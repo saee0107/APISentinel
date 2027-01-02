@@ -63,7 +63,7 @@ export default function AnalyticsPage() {
     </div>
     <div className="dashboard-grid dashboard-grid-equal">
       <ChartCard title="Response status distribution" subtitle="Recorded API response status families">
-        {loading && !analytics ? <LoadingState /> : error ? <EmptyState icon={AlertTriangle} title="Status data unavailable" description="Analytics data could not be retrieved." /> : !execution?.statusDistribution?.length ? <EmptyState icon={Activity} title="No response data" description="Status distribution appears after API executions." /> : <StatusDistribution data={execution.statusDistribution} countMode />}
+        {loading && !analytics ? <LoadingState /> : error ? <EmptyState icon={AlertTriangle} title="Status data unavailable" description="Analytics data could not be retrieved." /> : !execution?.statusDistribution?.length ? <EmptyState icon={Activity} title="No response data" description="Status distribution appears after API executions." /> : <StatusDistribution data={execution.statusDistribution} />}
       </ChartCard>
       <ChartCard title="Quality score trend" subtitle={`Daily average for analyzed runs · ${rangeLabel.toLowerCase()}`}>
         {loading && !analytics ? <LoadingState /> : error ? <EmptyState icon={AlertTriangle} title="Quality data unavailable" description="Analytics data could not be retrieved." /> : !quality?.scoredAnalyses ? <EmptyState icon={Gauge} title="No analyzed runs" description="Quality scores appear after you analyze recorded executions." /> : <><QualityGauge score={Math.round(quality.averageScore)} /><p className="chart-caption">Based on {number(quality.scoredAnalyses)} analyzed runs in this period.</p><PerformanceChart data={qualityActivity} dataKey="averageScore" /></>}

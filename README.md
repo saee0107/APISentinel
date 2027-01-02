@@ -15,6 +15,7 @@ From the project root:
 ```bash
 npm install
 npm install --prefix server
+npm install --prefix client
 ```
 
 ## MongoDB setup
@@ -43,7 +44,7 @@ Verify general service health at `http://localhost:5000/api/health` and database
 
 ## Authentication API
 
-Set `JWT_SECRET` in `server/.env` to a private random value of at least 32 bytes. The example placeholder is intentionally rejected. Registration and login return a seven-day HS256 bearer token. The API does not store tokens in the frontend.
+Set `JWT_SECRET` in `server/.env` to a private random value of at least 32 bytes. The example placeholder is intentionally rejected. Registration and login return a seven-day HS256 bearer token; the frontend stores the current token in `sessionStorage`.
 
 Register with `POST /api/auth/register`:
 
@@ -112,7 +113,7 @@ The API Tester uses the same request endpoint with the current authenticated ses
 
 ## Automated API assertions
 
-`POST /api/tests/execute` runs a validated request through the Phase 7 execution engine, evaluates the assertions, and stores a user-owned result in MongoDB. Test-run execution errors are saved with `status: "error"`; assertion mismatches use `status: "failed"`. Invalid request or assertion definitions return HTTP 400 before a run is stored. The authenticated Automated Tests page selects an owned saved request and sends its `savedRequestId`; the backend loads its encrypted configuration and executes it without returning saved credentials to the browser. A custom `request` configuration can be submitted instead, but it cannot be combined with `savedRequestId`.
+`POST /api/tests/execute` runs a validated request through the request execution service, evaluates the assertions, and stores a user-owned result in MongoDB. Test-run execution errors are saved with `status: "error"`; assertion mismatches use `status: "failed"`. Invalid request or assertion definitions return HTTP 400 before a run is stored. The authenticated Automated Tests page selects an owned saved request and sends its `savedRequestId`; the backend loads its encrypted configuration and executes it without returning saved credentials to the browser. A custom `request` configuration can be submitted instead, but it cannot be combined with `savedRequestId`.
 
 The assertion allowlist is `STATUS_CODE`, `RESPONSE_TIME`, `RESPONSE_BODY_EQUALS`, `RESPONSE_BODY_CONTAINS`, `RESPONSE_BODY_EXISTS`, `RESPONSE_HEADER_EXISTS`, `RESPONSE_HEADER_EQUALS`, and `RESPONSE_SIZE`. Numeric time and size expectations are maximum thresholds. Body paths support dot properties and numeric array indexes, for example `user.profile.name` and `items[0].id`. No user-supplied code is evaluated.
 
@@ -186,7 +187,7 @@ Create a saved request with `POST /api/requests`:
 
 The saved request is validated against the same method, URL, header, query, body, and timeout rules as direct API execution. Sensitive headers, query values, and request bodies are encrypted at rest using AES-256-GCM. Set `SAVED_REQUEST_ENCRYPTION_KEY` to a distinct random value of at least 32 bytes; if it is unset or left at the sample placeholder, the server derives the encryption key from `JWT_SECRET`. Keep the encryption key stable: changing it makes previously encrypted request values unreadable. API responses mask sensitive values, while authorized execution decrypts them in memory. Duplicating a saved request omits sensitive headers, query parameters, and body fields.
 
-Manage collections with `GET /api/collections`, `GET /api/collections/:id`, `PUT /api/collections/:id`, and `DELETE /api/collections/:id`. Manage saved requests with `GET /api/requests`, `GET /api/requests/:id`, `PUT /api/requests/:id`, `DELETE /api/requests/:id`, and `POST /api/requests/:id/duplicate`. Run a saved request through the Phase 7 execution engine using `POST /api/requests/:id/execute`; it keeps the same SSRF checks and response structure as `POST /api/requests/execute`.
+Manage collections with `GET /api/collections`, `GET /api/collections/:id`, `PUT /api/collections/:id`, and `DELETE /api/collections/:id`. Manage saved requests with `GET /api/requests`, `GET /api/requests/:id`, `PUT /api/requests/:id`, `DELETE /api/requests/:id`, and `POST /api/requests/:id/duplicate`. Run a saved request through `POST /api/requests/:id/execute`; it keeps the same SSRF checks and response structure as `POST /api/requests/execute`.
 
 Deleting a collection keeps its saved requests and sets their collection to `null`. The collection and request reference list are removed; those requests can then be found with `GET /api/requests?collection=none`. Collection detail returns its owned saved requests with credentials masked. No collection or saved request can be read or modified by a different user.
 
@@ -208,32 +209,44 @@ Use `GET /api/history/:id` to inspect one owned record, `GET /api/history/stats`
 
 ## Frontend authentication
 
-The client connects to the existing `POST /api/auth/register`, `POST /api/auth/login`, and `GET /api/auth/me` endpoints. Set `VITE_API_URL` in `client/.env` to the backend API base URL (the local default is `http://localhost:5000/api`). The login and registration pages use the backend's `{ name, email, password }` and `{ email, password }` inputs and consume its `{ user, token }` responses. Registration enforces the backend's 8-character minimum and 72 UTF-8 byte maximum.
+The client provides login and registration pages connected to `POST /api/auth/register`, `POST /api/auth/login`, and `GET /api/auth/me`. Set `VITE_API_URL` in `client/.env` to the backend API base URL (the local default is `http://localhost:5000/api`). The pages use the backend's `{ name, email, password }` and `{ email, password }` inputs and consume its `{ user, token }` responses. Registration enforces the backend's 8-character minimum and 72 UTF-8 byte maximum.
 
-The API currently issues stateless seven-day bearer JWTs and does not provide an HttpOnly cookie or logout endpoint. The frontend therefore keeps the token in `sessionStorage` for the current tab, attaches it to authenticated requests, and clears it on logout or a 401 response. `sessionStorage` is accessible to JavaScript in the page and is not secure against cross-site scripting; this is a development integration choice, not equivalent to HttpOnly cookie storage. Logout removes the browser token but cannot revoke an already-issued JWT before its expiry. Use `client/.env.example` as the local configuration template; do not put backend secrets in Vite environment variables.
+The API issues stateless seven-day bearer JWTs and does not provide an HttpOnly cookie or logout endpoint. The frontend keeps the token in `sessionStorage` for the current tab, attaches it to authenticated requests, and clears it on logout or a 401 response. `sessionStorage` is accessible to JavaScript in the page and is not secure against cross-site scripting; logout removes the browser token but cannot revoke an already-issued JWT before its expiry. Use `client/.env.example` as the local configuration template; do not put backend secrets in Vite environment variables.
+
+## Analytics and reports
+
+The authenticated Home and Analytics pages load dashboard metrics from execution-history, test-result, and quality-analysis statistics endpoints. Analytics and Reports use the same backend aggregates for the selected last 7, 30, or 90 days. The backend filters records to the logged-in user and calculates totals, daily trends, response status counts, and quality averages across all matching records; results are not limited to one history page. Quality score summaries count analyzed runs only, since unanalyzed executions have no score.
+
+Reports exports the selected period's aggregate metrics and daily trends as CSV or PDF. Exports omit request URLs, tokens, headers, request and response bodies, and query values. CSV cells are escaped against spreadsheet formula injection. The CSV contains aggregate rows for the selected period and has no per-record row limit.
+
+## Settings
+
+The authenticated Settings page loads the current user's name, email, theme, and default request timeout from `GET /api/auth/me`. Save changes with `PUT /api/auth/me`, sending only the allowed `name`, `email`, `theme`, and `defaultTimeout` fields. Names and emails are validated, email addresses are normalized to lowercase, and an email already used by another account returns HTTP 409. Attempts to update `role`, `password`, or other fields are rejected. Theme must be `Light`, `Dark`, or `System`; `defaultTimeout` is an integer in milliseconds from 1000 through 30000. New API Tester requests use the saved default timeout. Saved requests retain their own configured timeout.
 
 Start the frontend with `npm run dev --prefix client` and the backend with `npm run dev --prefix server`.
 
 ## API quality analysis
 
-The authenticated quality analyzer is rule-based: it applies fixed deterministic checks and does not use AI or machine learning. It evaluates an owned execution history record or automated test result. `POST /api/quality/analyze` accepts `{ "historyId": "<owned-history-id>" }` or `{ "testResultId": "<owned-result-id>" }`; exactly one is required. Results are persisted per owner and can be listed with `GET /api/quality?page=1&limit=20` or loaded with `GET /api/quality/:id`. All three routes require a bearer token and enforce ownership.
+The authenticated quality analyzer is rule-based: it applies fixed deterministic checks and does not use AI or machine learning. The Quality Analysis page lets a signed-in user analyze an owned execution history record or automated test result. `POST /api/quality/analyze` accepts `{ "historyId": "<owned-history-id>" }` or `{ "testResultId": "<owned-result-id>" }`; exactly one is required. Results are persisted per owner and can be listed with `GET /api/quality?page=1&limit=20` or loaded with `GET /api/quality/:id`. All three routes require a bearer token and enforce ownership.
 
 The score uses configurable weighted means with defaults: HTTP status reliability 25, performance 20, response size 10, response headers 15, automated assertions 20, and security indicators 10. For available dimensions, score = round(sum(dimension score × configured weight) / sum(available dimension weights)); unavailable dimensions are omitted from both sums. Status scores are 2xx 100, 3xx 80, 4xx 50, 5xx 20, or execution error 0. Performance scores are 100 up to the time target, 75 up to 2×, 50 up to 5×, then 25. Size scores are 100 up to the size target, 70 up to 2.5×, 40 up to 5×, then 0. Assertion score is the passed percentage. Header and security scores use allowlisted header names recorded with execution; optional transient response body analysis checks field names only and never stores values. Ratings are Excellent (90–100), Good (75–89), Moderate (60–74), Needs Improvement (40–59), and Poor (0–39).
 
-Configure weights with `QUALITY_SCORE_WEIGHTS` as a JSON object keyed by dimension, `QUALITY_RESPONSE_TIME_THRESHOLD_MS` (default 1000), `QUALITY_RESPONSE_SIZE_THRESHOLD_BYTES` (default 1048576), and optionally `QUALITY_SENSITIVE_FIELD_NAMES` as comma-separated field names. Each dimension weight is capped at 100. Security indicators are rule-based signals, not a complete security audit. Older history rows may not have response header names and those dimensions remain unavailable when evidence is missing. The frontend has no authentication/session UI yet; its real analyzer requires a bearer-authenticated API client, while the visible sample preview is explicitly labeled illustrative.
+Configure weights with `QUALITY_SCORE_WEIGHTS` as a JSON object keyed by dimension, `QUALITY_RESPONSE_TIME_THRESHOLD_MS` (default 1000), `QUALITY_RESPONSE_SIZE_THRESHOLD_BYTES` (default 1048576), and optionally `QUALITY_SENSITIVE_FIELD_NAMES` as comma-separated field names. Each dimension weight is capped at 100. Security indicators are rule-based signals, not a complete security audit. Older history rows may not have response header names and those dimensions remain unavailable when evidence is missing. The authenticated quality page displays stored analysis results and explicitly shows unavailable dimensions when evidence is missing.
 
 Run analyzer unit tests with `npm test --prefix server`. Run route persistence, authentication, and ownership integration coverage using `RUN_DB_TESTS=1`, `MONGODB_URI=<local-uri>`, then `npm run test:db --prefix server`.
 
 ## Tests
 
-Run syntax checks and the model/API unit tests:
+Run syntax checks, frontend tests, backend tests, and create a production frontend build:
 
 ```bash
 npm run check --prefix server
+npm test --prefix client
 npm test --prefix server
+npm run build --prefix client
 ```
 
-To run the MongoDB, authentication, collection, and history integration tests, set `RUN_DB_TESTS=1` and `MONGODB_URI`. They use separate test database names ending in `_phase5_test_<process id>`, `_phase6_auth_test_<process id>`, `_phase9_collections_test_<process id>`, or `_phase10_history_test_<process id>` and drop only those test databases afterward. The auth, collection, and history tests create temporary random signing/encryption secrets when needed.
+To run all MongoDB integration tests, set `RUN_DB_TESTS=1` and `MONGODB_URI`, then run `npm run test:db --prefix server`. Each integration suite uses an isolated database name with a test-suite suffix and process ID, and drops only its own database afterward. Authentication and saved-request integration tests create temporary random signing/encryption secrets when needed.
 
 PowerShell:
 
