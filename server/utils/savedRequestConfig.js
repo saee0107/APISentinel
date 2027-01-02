@@ -1,4 +1,5 @@
 import { validateApiRequest } from "./validateApiRequest.js";
+import { requestConfigurationSignature } from "../services/responseSchemaService.js";
 import {
   isSensitiveRequestField,
   protectHeaderPairs,
@@ -88,6 +89,7 @@ export function savedRequestExecutionConfig(savedRequest) {
 
 export function publicSavedRequest(savedRequest) {
   const value = savedRequest.toObject ? savedRequest.toObject() : savedRequest;
+  const configuration = savedRequestExecutionConfig(value);
   return {
     id: String(value._id),
     name: value.name,
@@ -97,6 +99,13 @@ export function publicSavedRequest(savedRequest) {
     queryParams: publicQueryPairs(value.queryParams),
     ...(value.body !== undefined ? { body: publicRequestBody(value.body) } : {}),
     timeout: value.timeout,
+    ...(value.schemaBaseline ? {
+      schemaBaseline: {
+        savedAt: value.schemaBaseline.savedAt,
+        fieldCount: value.schemaBaseline.fieldCount,
+        mayBeOutdated: value.schemaBaseline.requestSignature !== requestConfigurationSignature(configuration),
+      },
+    } : {}),
     collection: value.collection ? String(value.collection) : null,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,

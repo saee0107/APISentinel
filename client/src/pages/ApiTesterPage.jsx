@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, ChevronDown, Clock3, Code2, FileJson2, Key
 import { useLocation, useNavigate } from "react-router-dom";
 import { PageHeader, Button, EmptyState, Input, Modal, LoadingState } from "../components/ui";
 import { executeApiRequest } from "../services/requests";
-import { executeSavedRequest, getSavedRequest, createSavedRequest } from "../services/savedRequests";
+import { executeSavedRequest, getSavedRequest, createSavedRequest, saveResponseSchemaBaseline, deleteResponseSchemaBaseline } from "../services/savedRequests";
 import { listCollections } from "../services/collections";
 import { buildApiRequest } from "../utils/buildApiRequest";
 import { defaultRequestTimeout } from "../utils/userPreferences";
@@ -59,6 +59,22 @@ function containsRedaction(value) {
   return Boolean(value && typeof value === "object" && Object.values(value).some(containsRedaction));
 }
 
+function schemaPath(path = []) {
+  return `$${path.map((part) => part.array ? "[]" : `[${JSON.stringify(part.field)}]`).join("")}`;
+}
+
+function SchemaChanges({ comparison }) {
+  if (!comparison) return null;
+  if (comparison.status === "unavailable") return <p className="schema-comparison-note">{comparison.reason}</p>;
+  const { added, removed, typeChanged } = comparison.changes;
+  if (!added.length && !removed.length && !typeChanged.length) return <p className="schema-comparison-note">No field or type changes detected.</p>;
+  return <div className="schema-change-groups">
+    {added.length > 0 && <section><strong>Added fields</strong>{added.map((field) => <p key={schemaPath(field.path)}><code>{schemaPath(field.path)}</code> · {field.types.join(" | ")}{field.optional ? " · optional" : ""}</p>)}</section>}
+    {removed.length > 0 && <section><strong>Removed fields</strong>{removed.map((field) => <p key={schemaPath(field.path)}><code>{schemaPath(field.path)}</code> · {field.types.join(" | ")}{field.optional ? " · optional" : ""}</p>)}</section>}
+    {typeChanged.length > 0 && <section><strong>Type changes</strong>{typeChanged.map((field) => <p key={schemaPath(field.path)}><code>{schemaPath(field.path)}</code> · {field.from.join(" | ")} → {field.to.join(" | ")}</p>)}</section>}
+  </div>;
+}
+
 export default function ApiTesterPage() {
   const { user } = useAuth();
   const defaultTimeout = defaultRequestTimeout(user);
@@ -78,6 +94,12 @@ export default function ApiTesterPage() {
   const [requestError, setRequestError] = useState("");
   const [loadedSavedRequestId, setLoadedSavedRequestId] = useState("");
   const [loadedSavedRequestName, setLoadedSavedRequestName] = useState("");
+  const [baselineSavedRequestId, setBaselineSavedRequestId] = useState("");
+  const [schemaBaseline, setSchemaBaseline] = useState(null);
+  const [baselineMayBeOutdated, setBaselineMayBeOutdated] = useState(false);
+  const [baselineBusy, setBaselineBusy] = useState(false);
+  const [baselineMessage, setBaselineMessage] = useState("");
+  const [baselineError, setBaselineError] = useState("");
   const [saveOpen, setSaveOpen] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [saveCollectionId, setSaveCollectionId] = useState("");
@@ -100,12 +122,17 @@ export default function ApiTesterPage() {
       setBody(saved.body === undefined ? "" : JSON.stringify(saved.body, null, 2));
       setAuth({ type: "none", token: "", username: "", password: "", keyName: "x-api-key", keyValue: "" });
       setLoadedSavedRequestId(saved.id); setLoadedSavedRequestName(saved.name);
+      setBaselineSavedRequestId(saved.id); setSchemaBaseline(saved.schemaBaseline || null); setBaselineMayBeOutdated(Boolean(saved.schemaBaseline?.mayBeOutdated));
+      setBaselineMessage(""); setBaselineError("");
       setResult(null); setLoadMessage(`Loaded “${saved.name}”. Stored credentials remain protected and will be used when you send this saved request.`);
     }).catch((error) => { if (active) { setLoadMessage(""); setRequestError(errorMessage(error)); } });
     return () => { active = false; };
   }, [location.key]);
 
-  const edited = (setter) => (value) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setter(value); };
+  const edited = (setter, affectsSchema = false) => (value) => {
+    if (affectsSchema && schemaBaseline) setBaselineMayBeOutdated(true);
+    setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setter(value);
+  };
 
   const send = async (event) => {
     event?.preventDefault();
@@ -144,8 +171,37 @@ export default function ApiTesterPage() {
     finally { setSaving(false); }
   };
 
+  const setBaseline = async () => {
+    if (!loadedSavedRequestId || !result || baselineBusy) return;
+    setBaselineBusy(true); setBaselineError(""); setBaselineMessage("");
+    try {
+      const serialized = JSON.stringify(result.body);
+      if (serialized === undefined || new TextEncoder().encode(serialized).byteLength > 900 * 1024) {
+        throw new Error("Response is too large for schema analysis (maximum 900 KB). No partial schema was saved.");
+      }
+      const saved = await saveResponseSchemaBaseline(loadedSavedRequestId, result);
+      setSchemaBaseline(saved.schemaBaseline || null); setBaselineMayBeOutdated(false);
+      setResult((current) => current ? { ...current, schemaComparison: null } : current);
+      setBaselineMessage("Response schema baseline saved. Run the saved request again to check for changes.");
+    } catch (error) { setBaselineError(errorMessage(error)); }
+    finally { setBaselineBusy(false); }
+  };
+
+  const removeBaseline = async () => {
+    if (!baselineSavedRequestId || baselineBusy) return;
+    setBaselineBusy(true); setBaselineError(""); setBaselineMessage("");
+    try {
+      await deleteResponseSchemaBaseline(baselineSavedRequestId);
+      setSchemaBaseline(null); setBaselineMayBeOutdated(false);
+      setResult((current) => current ? { ...current, schemaComparison: null } : current);
+      setBaselineMessage("Response schema baseline deleted.");
+    } catch (error) { setBaselineError(errorMessage(error)); }
+    finally { setBaselineBusy(false); }
+  };
+
   const visibleHeaders = Object.entries(result?.headers || {}).filter(([name]) => !safeHeader.test(name) && !safeHeaderFragment.test(name));
   const successfulStatus = result && result.status >= 200 && result.status < 400;
+  const successfulJsonResponse = result && result.status >= 200 && result.status < 300 && result.isJson === true;
   const executionState = loading ? "Sending request" : result ? (successfulStatus ? "Request completed" : "HTTP response received") : requestError ? "Request failed" : "Waiting for request";
   const formattedBody = result ? formatBody(redactSensitiveBody(result.body)) : "";
 
@@ -153,15 +209,29 @@ export default function ApiTesterPage() {
     <PageHeader eyebrow="REQUEST WORKSPACE" title="API Tester" description="Compose a request, configure its parameters, and inspect the live response." actions={<Button variant="secondary" onClick={openSave}><ShieldCheck size={16} /> Save request</Button>} />
     {loadMessage && <div className="inline-notice" role="status">{loadMessage}</div>}{saveNotice && <div className="inline-notice" role="status">{saveNotice}</div>}{saveError && !saveOpen && <div className="request-error" role="alert">{saveError}</div>}
     {loadedSavedRequestId && <div className="saved-request-notice"><span>Saved request: <strong>{loadedSavedRequestName}</strong></span><Button variant="ghost" size="sm" onClick={() => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setLoadMessage("This is now an editable request draft."); }}>Edit as draft</Button></div>}
+    {baselineSavedRequestId && <section className="panel schema-baseline-panel" aria-label="Response schema baseline">
+      <div><strong>Response schema baseline</strong><p>{schemaBaseline ? `Saved field structure · ${schemaBaseline.fieldCount} paths` : "No baseline saved for this request."}</p></div>
+      <div className="schema-baseline-actions">
+        <Button type="button" disabled={!loadedSavedRequestId || !successfulJsonResponse || baselineBusy} onClick={setBaseline}>{baselineBusy ? "Saving…" : schemaBaseline ? "Update baseline" : "Set baseline"}</Button>
+        {schemaBaseline && <Button type="button" variant="secondary" disabled={baselineBusy} onClick={removeBaseline}>Delete baseline</Button>}
+      </div>
+      {baselineMayBeOutdated && <p className="schema-warning" role="status">The method, URL, query parameters, or body changed in this unsaved draft. Its baseline remains attached to the saved request. Save this as a new request and open it to set a matching baseline.</p>}
+      {result?.schemaComparison?.requestChanged && <p className="schema-warning" role="status">The saved method, URL, query parameters, or body changed since this baseline was set. Treat these differences as a warning until the baseline is updated.</p>}
+      {baselineMessage && <p className="schema-comparison-note" role="status">{baselineMessage}</p>}
+      {baselineError && <p className="schema-warning" role="alert">{baselineError}</p>}
+      {loadedSavedRequestId && !result && <p className="schema-comparison-note">Run the saved request to compare it or enable baseline setup.</p>}
+      {result && !successfulJsonResponse && <p className="schema-comparison-note">{result.status < 200 || result.status >= 300 ? "Only successful 2xx responses can be used as a baseline." : "This response is not valid JSON and cannot be used as a baseline."}</p>}
+      {result?.schemaComparison && <SchemaChanges comparison={result.schemaComparison} />}
+    </section>}
     <div className="tester-layout">
       <form className="panel request-panel" onSubmit={send}>
-        <div className="request-title-row"><div><span className="section-kicker">NEW REQUEST</span><span className="request-draft">Unsaved draft</span></div><button type="button" className="icon-button" disabled title="Advanced request settings are not available." aria-label="Advanced request settings"><SlidersHorizontal size={17} /></button></div>
-        <div className="request-line"><label className="method-select"><select disabled={loading} value={method} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setMethod(event.target.value); }} aria-label="HTTP method">{methods.map((verb) => <option key={verb}>{verb}</option>)}</select><ChevronDown size={14} /></label><Input disabled={loading} value={url} onChange={(event) => edited(setUrl)(event.target.value)} placeholder="https://api.example.com/v1/resource" aria-label="Request URL" /><Button type="submit" disabled={loading}><Send size={15} /> {loading ? "Sending" : "Send"}</Button></div>
+        <div className="request-title-row"><div><span className="section-kicker">{loadedSavedRequestId ? "SAVED REQUEST" : "NEW REQUEST"}</span><span className="request-draft">{loadedSavedRequestId ? loadedSavedRequestName : "Unsaved draft"}</span></div><button type="button" className="icon-button" disabled title="Advanced request settings are not available." aria-label="Advanced request settings"><SlidersHorizontal size={17} /></button></div>
+        <div className="request-line"><label className="method-select"><select disabled={loading} value={method} onChange={(event) => { if (schemaBaseline) setBaselineMayBeOutdated(true); setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setMethod(event.target.value); }} aria-label="HTTP method">{methods.map((verb) => <option key={verb}>{verb}</option>)}</select><ChevronDown size={14} /></label><Input disabled={loading} value={url} onChange={(event) => edited(setUrl, true)(event.target.value)} placeholder="https://api.example.com/v1/resource" aria-label="Request URL" /><Button type="submit" disabled={loading}><Send size={15} /> {loading ? "Sending" : loadedSavedRequestId ? "Run saved request" : "Send"}</Button></div>
         <div className="request-tabs" role="tablist" aria-label="Request configuration">{tabs.map(({ id, icon: Icon }) => <button type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} key={id} onClick={() => setTab(id)}><Icon size={15} />{id}{id === "Headers" && <span className="tab-count">{headers.filter((header) => header.key.trim() && header.enabled).length}</span>}</button>)}</div>
         <div className="request-config">
-          {tab === "Params" && <KeyValueEditor rows={params} setRows={edited(setParams)} kind="Params" busy={loading} />}
+          {tab === "Params" && <KeyValueEditor rows={params} setRows={edited(setParams, true)} kind="Params" busy={loading} />}
           {tab === "Headers" && <KeyValueEditor rows={headers} setRows={edited(setHeaders)} kind="Headers" busy={loading} />}
-          {tab === "Body" && <><div className="config-intro"><div><strong>Request body</strong><p>{bodySupported ? "Provide a JSON object or array for this request." : `${method} requests do not send a body through the backend.`}</p></div><span className="editor-language"><FileJson2 size={14} /> JSON <ChevronDown size={13} /></span></div><textarea disabled={loading || !bodySupported} className="code-editor" value={body} onChange={(event) => edited(setBody)(event.target.value)} placeholder={'{\n  "name": "Example"\n}'} spellCheck="false" aria-label="Request body" /></>}
+          {tab === "Body" && <><div className="config-intro"><div><strong>Request body</strong><p>{bodySupported ? "Provide a JSON object or array for this request." : `${method} requests do not send a body through the backend.`}</p></div><span className="editor-language"><FileJson2 size={14} /> JSON <ChevronDown size={13} /></span></div><textarea disabled={loading || !bodySupported} className="code-editor" value={body} onChange={(event) => edited(setBody, true)(event.target.value)} placeholder={'{\n  "name": "Example"\n}'} spellCheck="false" aria-label="Request body" /></>}
           {tab === "Authorization" && <div className="auth-config"><div className="config-intro"><div><strong>Authorization</strong><p>Credentials are held in this page's memory and sent to the destination as request headers.</p></div><span className="auth-icon"><KeyRound size={16} /></span></div><label className="auth-type-label">TYPE<select className="select-field" disabled={loading} value={auth.type} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, type: event.target.value })); }}><option value="none">No authorization</option><option value="bearer">Bearer token</option><option value="basic">Basic auth</option><option value="apiKey">API key (header)</option></select></label>{auth.type === "bearer" && <label className="auth-secret-label">Bearer token<Input type="password" autoComplete="off" value={auth.token} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, token: event.target.value })); }} placeholder="Enter token" /></label>}{auth.type === "basic" && <div className="auth-credentials-grid"><label className="auth-secret-label">Username<Input autoComplete="off" value={auth.username} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, username: event.target.value })); }} /></label><label className="auth-secret-label">Password<Input type="password" autoComplete="new-password" value={auth.password} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, password: event.target.value })); }} /></label></div>}{auth.type === "apiKey" && <div className="auth-credentials-grid"><label className="auth-secret-label">Header name<Input value={auth.keyName} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, keyName: event.target.value })); }} /></label><label className="auth-secret-label">API key<Input type="password" autoComplete="off" value={auth.keyValue} disabled={loading} onChange={(event) => { setLoadedSavedRequestId(""); setLoadedSavedRequestName(""); setAuth((current) => ({ ...current, keyValue: event.target.value })); }} /></label></div>}</div>}
         </div>
         {requestError && <div className="request-error" role="alert"><AlertTriangle size={14} />{requestError}</div>}

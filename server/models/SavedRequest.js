@@ -49,6 +49,10 @@ const savedRequestSchema = new mongoose.Schema({
     max: 30_000,
     default: 10_000,
   },
+  schemaBaseline: {
+    type: mongoose.Schema.Types.Mixed,
+    default: undefined,
+  },
   collection: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Collection",

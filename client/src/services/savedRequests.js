@@ -16,6 +16,21 @@ export async function deleteSavedRequest(id) {
   return data;
 }
 
+export async function saveResponseSchemaBaseline(id, responseData) {
+  const { data } = await api.post(`/requests/${encodeURIComponent(id)}/schema-baseline`, {
+    responseBody: responseData.body,
+    responseStatus: responseData.status,
+    contentType: responseData.headers?.["content-type"] || "",
+    isJson: responseData.isJson === true,
+  });
+  return data.data;
+}
+
+export async function deleteResponseSchemaBaseline(id) {
+  const { data } = await api.delete(`/requests/${encodeURIComponent(id)}/schema-baseline`);
+  return data;
+}
+
 export async function executeSavedRequest(id) {
   try {
     const { data } = await api.post(`/requests/${encodeURIComponent(id)}/execute`, {}, { timeout: 35_000 });

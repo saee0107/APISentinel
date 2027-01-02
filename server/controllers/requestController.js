@@ -3,6 +3,7 @@ import { RequestInputError } from "../utils/validateApiRequest.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { executionStatusFromHttpStatus, recordExecutionHistory } from "../services/executionHistoryService.js";
 import { sanitizeResponseHeaders } from "../utils/safeResponse.js";
+import { schemaComparisonForResponse } from "../services/responseSchemaService.js";
 
 async function safelyRecord(history, recorder) {
   if (!history.owner) return null;
@@ -31,7 +32,19 @@ export async function executeRequestConfiguration(configuration, response, conte
       responseHeaderNames: Object.keys(data.headers || {}).map((name) => name.toLowerCase()).filter((name) => ["content-type", "content-encoding", "cache-control", "vary", "content-security-policy", "strict-transport-security", "x-content-type-options", "x-frame-options", "referrer-policy", "permissions-policy"].includes(name)),
       status: executionStatusFromHttpStatus(data.status),
     }, recorder);
-    return response.status(200).json({ success: true, historyId, data: { ...data, historyId, headers: sanitizeResponseHeaders(data.headers) } });
+    const schemaComparison = context.schemaBaseline
+      ? schemaComparisonForResponse({ baseline: context.schemaBaseline, data, requestSignature: context.requestSignature })
+      : null;
+    return response.status(200).json({
+      success: true,
+      historyId,
+      data: {
+        ...data,
+        historyId,
+        headers: sanitizeResponseHeaders(data.headers),
+        ...(schemaComparison ? { schemaComparison } : {}),
+      },
+    });
   } catch (error) {
     if (error instanceof RequestInputError) {
       return response.status(400).json({ success: false, error: { code: error.code, message: error.message } });

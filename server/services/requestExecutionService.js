@@ -94,10 +94,10 @@ function pinnedLookup(addressRecord) {
 function parseResponseBody(buffer, contentType) {
   const text = buffer.toString("utf8");
   if (/\b(json|\+json)\b/i.test(contentType || "")) {
-    try { return JSON.parse(text); } catch { return text; }
+    try { return { body: JSON.parse(text), isJson: true }; } catch { return { body: text, isJson: false }; }
   }
-  if (/^(text\/|application\/(xml|javascript|x-www-form-urlencoded))/i.test(contentType || "")) return text;
-  return buffer.toString("base64");
+  if (/^(text\/|application\/(xml|javascript|x-www-form-urlencoded))/i.test(contentType || "")) return { body: text, isJson: false };
+  return { body: buffer.toString("base64"), isJson: false };
 }
 
 function mapAxiosError(error) {
@@ -151,6 +151,7 @@ export async function executeApiRequest(input, dependencies = {}) {
   const buffer = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data || "");
   const responseTime = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
   const headers = Object.fromEntries(Object.entries(response.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(", ") : String(value)]));
+  const parsed = parseResponseBody(buffer, headers["content-type"]);
 
   return {
     status: response.status,
@@ -158,6 +159,7 @@ export async function executeApiRequest(input, dependencies = {}) {
     responseTime: Math.round(responseTime * 100) / 100,
     responseSize: buffer.byteLength,
     headers,
-    body: parseResponseBody(buffer, headers["content-type"]),
+    body: parsed.body,
+    isJson: parsed.isJson,
   };
 }

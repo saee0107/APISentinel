@@ -108,6 +108,37 @@ test("collections and saved requests are owned, linked, encrypted, and manageabl
       assert.doesNotMatch(createdRequest.body.data.url, /url-secret/);
       const requestId = createdRequest.body.data.id;
 
+      const setBaseline = await api(baseUrl, `/api/requests/${requestId}/schema-baseline`, ownerToken, {
+        method: "POST",
+        body: {
+          responseBody: { customer: { id: 17, name: "SENTINEL_RESPONSE_VALUE_946d" }, items: [{ code: "ITEM_ALPHA_51" }, { code: "ITEM_BETA_72", active: true }] },
+          responseStatus: 200,
+          contentType: "application/json",
+          isJson: true,
+        },
+      });
+      assert.equal(setBaseline.response.status, 200);
+      assert.equal(setBaseline.body.data.schemaBaseline.fieldCount > 0, true);
+      assert.equal(setBaseline.body.data.schemaBaseline.mayBeOutdated, false);
+      assert.equal((await api(baseUrl, `/api/requests/${requestId}/schema-baseline`, otherToken, {
+        method: "POST", body: { responseBody: { private: true }, responseStatus: 200, contentType: "application/json", isJson: true },
+      })).response.status, 404);
+      const baselineStored = await SavedRequest.findById(requestId).lean();
+      assert.match(baselineStored.schemaBaseline.requestSignature, /^[a-f0-9]{64}$/);
+      assert.match(JSON.stringify(baselineStored.schemaBaseline.schema), /customer|active/);
+      assert.doesNotMatch(JSON.stringify(baselineStored.schemaBaseline), /SENTINEL_RESPONSE_VALUE_946d|ITEM_ALPHA_51|ITEM_BETA_72/);
+      const updatedBaseline = await api(baseUrl, `/api/requests/${requestId}/schema-baseline`, ownerToken, {
+        method: "POST",
+        body: { responseBody: { customer: { id: "new-shape" }, updated: true }, responseStatus: 201, contentType: "application/json", isJson: true },
+      });
+      assert.equal(updatedBaseline.response.status, 200);
+      assert.equal(updatedBaseline.body.data.schemaBaseline.mayBeOutdated, false);
+      assert.match(JSON.stringify((await SavedRequest.findById(requestId).lean()).schemaBaseline.schema), /updated/);
+      const invalidBaseline = await api(baseUrl, `/api/requests/${requestId}/schema-baseline`, ownerToken, {
+        method: "POST", body: { responseBody: "plain text", responseStatus: 200, contentType: "text/plain", isJson: false },
+      });
+      assert.equal(invalidBaseline.response.status, 400);
+
       const stored = await SavedRequest.findById(requestId).lean();
       assert.doesNotMatch(JSON.stringify(stored), /header-secret|query-secret|url-secret|body-secret/);
       assert.match(stored.headers.find(({ key }) => key === "Authorization").value, /^apisentinel:v1:/);
@@ -174,6 +205,11 @@ test("collections and saved requests are owned, linked, encrypted, and manageabl
         method: "PUT", body: { url: "http://127.0.0.1/admin" },
       });
       assert.equal(unsafeUrlUpdate.response.status, 200);
+      const outdatedBaseline = await api(baseUrl, `/api/requests/${requestId}`, ownerToken);
+      assert.equal(outdatedBaseline.body.data.schemaBaseline.mayBeOutdated, true);
+      const deleteBaseline = await api(baseUrl, `/api/requests/${requestId}/schema-baseline`, ownerToken, { method: "DELETE" });
+      assert.equal(deleteBaseline.response.status, 200);
+      assert.equal((await SavedRequest.findById(requestId).lean()).schemaBaseline, undefined);
       const executeSaved = await api(baseUrl, `/api/requests/${requestId}/execute`, ownerToken, { method: "POST", body: {} });
       assert.equal(executeSaved.response.status, 400);
       assert.equal(executeSaved.body.error.code, "INVALID_URL");

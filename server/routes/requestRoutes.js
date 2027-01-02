@@ -4,10 +4,12 @@ import { executeRequest } from "../controllers/requestController.js";
 import {
   createSavedRequest,
   deleteSavedRequest,
+  deleteResponseSchemaBaseline,
   duplicateSavedRequest,
   executeSavedRequest,
   getSavedRequest,
   listSavedRequests,
+  saveResponseSchemaBaseline,
   updateSavedRequest,
 } from "../controllers/savedRequestController.js";
 import { authMiddleware } from "../middleware/authMiddleware.js";
@@ -30,6 +32,8 @@ const executionRateLimit = rateLimit({
 requestRouter.use(authMiddleware);
 requestRouter.post("/execute", executionRateLimit, executeRequest);
 requestRouter.post("/:id/execute", executionRateLimit, executeSavedRequest);
+requestRouter.post("/:id/schema-baseline", saveResponseSchemaBaseline);
+requestRouter.delete("/:id/schema-baseline", deleteResponseSchemaBaseline);
 requestRouter.post("/:id/duplicate", duplicateSavedRequest);
 requestRouter.post("/", createSavedRequest);
 requestRouter.get("/", listSavedRequests);

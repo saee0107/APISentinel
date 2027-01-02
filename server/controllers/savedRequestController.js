@@ -13,6 +13,13 @@ import {
   toPairs,
 } from "../utils/savedRequestConfig.js";
 import { isSensitiveRequestField, removeSensitiveBodyFields } from "../utils/savedRequestVault.js";
+import {
+  inferResponseSchema,
+  isJsonContentType,
+  requestConfigurationSignature,
+  schemaFieldCount,
+  ResponseSchemaError,
+} from "../services/responseSchemaService.js";
 
 const ALLOWED_FIELDS = new Set(["name", "method", "url", "headers", "queryParams", "body", "collection", "timeout"]);
 const PAGE_SIZE_MAX = 100;
@@ -249,9 +256,55 @@ export const duplicateSavedRequest = asyncHandler(async (request, response) => {
 export const executeSavedRequest = asyncHandler(async (request, response) => {
   const savedRequest = await findOwnedRequest(request.params.id, request.user.id);
   if (!savedRequest) return response.status(404).json({ success: false, message: "Saved request not found" });
+  const configuration = savedRequestExecutionConfig(savedRequest);
   return executeRequestConfiguration(
-    savedRequestExecutionConfig(savedRequest),
+    configuration,
     response,
-    { owner: request.user.id, savedRequest: savedRequest._id },
+    {
+      owner: request.user.id,
+      savedRequest: savedRequest._id,
+      schemaBaseline: savedRequest.schemaBaseline,
+      requestSignature: requestConfigurationSignature(configuration),
+    },
   );
+});
+
+export const saveResponseSchemaBaseline = asyncHandler(async (request, response) => {
+  const savedRequest = await findOwnedRequest(request.params.id, request.user.id);
+  if (!savedRequest) return response.status(404).json({ success: false, message: "Saved request not found" });
+  const input = request.body;
+  if (!input || typeof input !== "object" || Array.isArray(input)
+    || Object.keys(input).some((key) => !["responseBody", "responseStatus", "contentType", "isJson"].includes(key))) {
+    return response.status(400).json({ success: false, message: "A JSON response is required to save a schema baseline" });
+  }
+  if (!Number.isInteger(input.responseStatus) || input.responseStatus < 200 || input.responseStatus >= 300) {
+    return response.status(400).json({ success: false, message: "Only successful 2xx responses can be saved as a baseline" });
+  }
+  if (typeof input.contentType !== "string" || input.contentType.length > 256 || !isJsonContentType(input.contentType) || input.isJson !== true) {
+    return response.status(400).json({ success: false, message: "Only valid JSON responses can be saved as a baseline" });
+  }
+  let schema;
+  try { schema = inferResponseSchema(input.responseBody); }
+  catch (error) {
+    if (!(error instanceof ResponseSchemaError)) throw error;
+    const status = error.code === "SCHEMA_TOO_LARGE" || error.code === "SCHEMA_TOO_DEEP" ? 413 : 400;
+    return response.status(status).json({ success: false, error: { code: error.code, message: error.message } });
+  }
+  const configuration = savedRequestExecutionConfig(savedRequest);
+  savedRequest.schemaBaseline = {
+    schema,
+    fieldCount: schemaFieldCount(schema),
+    requestSignature: requestConfigurationSignature(configuration),
+    savedAt: new Date(),
+  };
+  await savedRequest.save();
+  return response.json({ success: true, data: publicSavedRequest(savedRequest) });
+});
+
+export const deleteResponseSchemaBaseline = asyncHandler(async (request, response) => {
+  const savedRequest = await findOwnedRequest(request.params.id, request.user.id);
+  if (!savedRequest) return response.status(404).json({ success: false, message: "Saved request not found" });
+  savedRequest.schemaBaseline = undefined;
+  await savedRequest.save();
+  return response.json({ success: true, message: "Response schema baseline deleted" });
 });

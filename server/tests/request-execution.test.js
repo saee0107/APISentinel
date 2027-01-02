@@ -39,6 +39,7 @@ for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
     assert.equal(client.calls[0].maxContentLength, MAX_RESPONSE_BYTES);
     assert.equal(result.status, 200);
     assert.deepEqual(result.body, { ok: true });
+    assert.equal(result.isJson, true);
     assert.equal(result.responseSize, Buffer.byteLength('{"ok":true}'));
     assert.equal(typeof result.responseTime, "number");
   });
@@ -72,6 +73,21 @@ test("HTTP 500 is returned as a completed external response", async () => {
   assert.equal(result.status, 500);
   assert.equal(result.statusText, "Internal Server Error");
   assert.deepEqual(result.body, { error: "unavailable" });
+});
+
+test("response parsing marks malformed JSON and non-JSON bodies as unavailable for schema baselines", async () => {
+  const text = await executeApiRequest({ method: "GET", url: "https://api.publicdomain.com/text" }, {
+    httpClient: mockClient({ headers: { "content-type": "text/plain" }, data: Buffer.from("plain text") }),
+    resolveHost: safeResolver,
+  });
+  const malformedJson = await executeApiRequest({ method: "GET", url: "https://api.publicdomain.com/bad-json" }, {
+    httpClient: mockClient({ headers: { "content-type": "application/json" }, data: Buffer.from("{bad") }),
+    resolveHost: safeResolver,
+  });
+  assert.equal(text.isJson, false);
+  assert.equal(text.body, "plain text");
+  assert.equal(malformedJson.isJson, false);
+  assert.equal(malformedJson.body, "{bad");
 });
 
 test("input validation rejects unsupported methods and invalid URLs", () => {
